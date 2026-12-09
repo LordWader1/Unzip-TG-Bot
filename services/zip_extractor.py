@@ -4,6 +4,7 @@ import re
 import struct
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import config
 
 executor = ThreadPoolExecutor(max_workers=5)
 
@@ -178,12 +179,23 @@ def is_safe_path(basedir, path, follow_symlinks=True):
 
 def extract_sync(zip_path, extract_to):
     extracted_files = []
+    max_extract_bytes = config.MAX_EXTRACT_SIZE_MB * 1024 * 1024 if config.MAX_EXTRACT_SIZE_MB > 0 else 0
     with zipfile.ZipFile(zip_path, 'r') as zip_ref:
-        for member in zip_ref.namelist():
-            if not is_safe_path(extract_to, member):
-                continue # Prevent directory traversal attacks
-            zip_ref.extract(member, extract_to)
-            extracted_files.append(os.path.join(extract_to, member))
+        safe_members = []
+        total_uncompressed = 0
+        for info in zip_ref.infolist():
+            if not is_safe_path(extract_to, info.filename):
+                continue  # Prevent directory traversal attacks
+            total_uncompressed += max(0, info.file_size)
+            if max_extract_bytes and total_uncompressed > max_extract_bytes:
+                raise ValueError(
+                    f"Archive uncompressed size exceeds maximum allowed limit of {config.MAX_EXTRACT_SIZE_MB} MB."
+                )
+            safe_members.append(info)
+
+        for info in safe_members:
+            zip_ref.extract(info, extract_to)
+            extracted_files.append(os.path.join(extract_to, info.filename))
     return extracted_files
 
 
@@ -437,12 +449,12 @@ def merge_and_extract_split_sync(part_paths: list, mode: str, output_zip: str, e
 
 
 async def extract_zip(zip_path: str, extract_to: str):
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(executor, extract_sync, zip_path, extract_to)
 
 
 async def extract_split_zip(part_paths: list, mode: str, output_zip: str, extract_to: str, final_zip_path: str = None):
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
         executor, merge_and_extract_split_sync, part_paths, mode, output_zip, extract_to, final_zip_path
     )
