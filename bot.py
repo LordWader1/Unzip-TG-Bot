@@ -10,6 +10,7 @@ os.makedirs("downloads", exist_ok=True)
 os.makedirs("temp", exist_ok=True)
 
 if __name__ == "__main__":
+    config.validate_config()
     app = Client(
         "ZIPExtractorBot",
         api_id=config.API_ID,
