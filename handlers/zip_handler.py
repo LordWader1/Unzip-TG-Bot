@@ -1,5 +1,4 @@
 from pyrogram import Client, filters
-from pyrogram.errors import MessageNotModified
 from pyrogram.types import Message, CallbackQuery
 import asyncio
 import os
@@ -18,7 +17,7 @@ from services.zip_extractor import (
 )
 from services.media_uploader import scan_and_upload
 from utils.progress import progress_for_pyrogram
-from utils.helpers import clean_up, format_bytes
+from utils.helpers import clean_up, format_bytes, run_with_floodwait, safe_edit
 
 PREMIUM_ONLY_SPLIT_MSG = (
     "💎 **Premium Feature Only**\n\n"
@@ -113,6 +112,21 @@ async def _start_split_session(user_id: int, target_message: Message):
     await target_message.reply(SPLIT_INSTRUCTIONS, reply_markup=split_session_menu())
 
 
+async def _check_and_reserve_quota(user_id: int, target_message: Message) -> bool:
+    allowed, is_premium = await database.reserve_quota(user_id)
+    if allowed:
+        return True
+    if is_premium:
+        await run_with_floodwait(target_message.reply, "🚫 You have reached your premium daily limit.")
+    else:
+        await run_with_floodwait(
+            target_message.reply,
+            f"🚫 You have reached your Free Tier daily limit of {config.FREE_DAILY_LIMIT} ZIPs. "
+            "Please upgrade to premium for unlimited access.",
+        )
+    return False
+
+
 async def _run_split_extraction(client: Client, user_id: int, target_message: Message):
     lock = _get_user_lock(user_id)
     async with lock:
@@ -139,11 +153,8 @@ async def _run_split_extraction(client: Client, user_id: int, target_message: Me
                 reply_markup=split_session_menu(),
             )
 
-        if not await database.check_and_update_quota(user_id):
-            user = await database.get_user(user_id)
-            if user["is_premium"]:
-                return await target_message.reply("🚫 You have reached your premium daily limit.")
-            return await target_message.reply("🚫 You have reached your daily limit.")
+        if not await _check_and_reserve_quota(user_id, target_message):
+            return
 
         session["processing"] = True
 
@@ -153,7 +164,10 @@ async def _run_split_extraction(client: Client, user_id: int, target_message: Me
     extract_path = os.path.join("temp", job_id)
     os.makedirs(job_download_dir, exist_ok=True)
 
-    status_msg = await target_message.reply(f"⏳ Preparing to download {len(all_entries)} split part(s)...")
+    status_msg = await run_with_floodwait(
+        target_message.reply, f"⏳ Preparing to download {len(all_entries)} split part(s)..."
+    )
+    extraction_succeeded = False
 
     try:
         volume_paths = []
@@ -176,7 +190,7 @@ async def _run_split_extraction(client: Client, user_id: int, target_message: Me
             else:
                 volume_paths.append(local_part_path)
 
-        await status_msg.edit("🔗 Merging and extracting split ZIP archive. This may take a moment...")
+        await safe_edit(status_msg, "🔗 Merging and extracting split ZIP archive. This may take a moment...")
         await extract_split_zip(
             volume_paths,
             mode,
@@ -184,18 +198,22 @@ async def _run_split_extraction(client: Client, user_id: int, target_message: Me
             extract_path,
             final_zip_path=final_zip_path,
         )
+        extraction_succeeded = True
 
-        await status_msg.edit("📤 Scanning and uploading media files...")
+        await safe_edit(status_msg, "📤 Scanning and uploading media files...")
         total_found, uploaded = await scan_and_upload(client, target_message, extract_path)
 
         if total_found == 0:
-            await status_msg.edit("⚠️ Extraction complete, but no supported media files were found inside.")
+            await safe_edit(status_msg, "⚠️ Extraction complete, but no supported media files were found inside.")
         else:
-            await status_msg.edit(
+            await safe_edit(
+                status_msg,
                 f"✅ **Split ZIP Process Completed!**\nFound: {total_found}\nSuccessfully Uploaded: {uploaded}"
             )
     except Exception as e:
-        await status_msg.edit(f"❌ An error occurred during split ZIP processing:\n`{str(e)}`")
+        if not extraction_succeeded:
+            await database.refund_quota(user_id)
+        await safe_edit(status_msg, f"❌ An error occurred during split ZIP processing:\n`{str(e)}`")
     finally:
         clean_up(job_download_dir)
         clean_up(merged_zip_path)
@@ -236,36 +254,36 @@ async def cancel_command(client: Client, message: Message):
 
 @Client.on_callback_query(filters.regex("^split_zip_menu$"))
 async def split_zip_menu_callback(client: Client, callback: CallbackQuery):
+    if not callback.from_user:
+        return
     await callback.answer()
     await _start_split_session(callback.from_user.id, callback.message)
 
 
 @Client.on_callback_query(filters.regex("^split_extract$"))
 async def split_extract_callback(client: Client, callback: CallbackQuery):
+    if not callback.from_user:
+        return
     await callback.answer()
     await _run_split_extraction(client, callback.from_user.id, callback.message)
 
 
 @Client.on_callback_query(filters.regex("^split_cancel$"))
 async def split_cancel_callback(client: Client, callback: CallbackQuery):
+    if not callback.from_user:
+        return
     await callback.answer()
     user_id = callback.from_user.id
     lock = _get_user_lock(user_id)
     async with lock:
         session = split_sessions.get(user_id)
         if not session:
-            try:
-                await callback.message.edit("ℹ️ Split ZIP session is no longer active.")
-            except MessageNotModified:
-                pass
+            await safe_edit(callback.message, "ℹ️ Split ZIP session is no longer active.")
             return
         if session.get("processing"):
             return await callback.message.reply("⏳ Extraction is already running and cannot be cancelled now.")
         split_sessions.pop(user_id, None)
-    try:
-        await callback.message.edit("❌ Split ZIP session cancelled.")
-    except MessageNotModified:
-        pass
+    await safe_edit(callback.message, "❌ Split ZIP session cancelled.")
 
 
 @Client.on_message(filters.document & filters.private)
@@ -355,55 +373,61 @@ async def handle_zip(client: Client, message: Message):
                 handle_single_zip = True
 
     if split_reply_text is not None:
-        return await message.reply(split_reply_text, reply_markup=split_session_menu())
+        return await run_with_floodwait(message.reply, split_reply_text, reply_markup=split_session_menu())
 
     if not handle_single_zip:
         return
 
     # Check Limits
-    if not await database.check_and_update_quota(user_id):
-        user = await database.get_user(user_id)
-        if user["is_premium"]:
-            return await message.reply("🚫 You have reached your premium daily limit.")
-        return await message.reply("🚫 You have reached your Free Tier daily limit of 3 ZIPs. Please upgrade to premium for unlimited access.")
+    if not await _check_and_reserve_quota(user_id, message):
+        return
 
-    status_msg = await message.reply("⏳ Downloading your ZIP file...")
-    
+    status_msg = await run_with_floodwait(message.reply, "⏳ Downloading your ZIP file...")
+
     job_id = str(uuid.uuid4())
     zip_path = os.path.join("downloads", f"{job_id}.zip")
     extract_path = os.path.join("temp", job_id)
-    
+    extraction_succeeded = False
+
     try:
         # 1. Download
         start_time = time.time()
-        await client.download_media(
-            message, 
+        downloaded_path = await client.download_media(
+            message,
             file_name=zip_path,
             progress=progress_for_pyrogram,
             progress_args=("⬇️ Downloading...", status_msg, start_time)
         )
-        
+        if not downloaded_path or not os.path.exists(zip_path):
+            raise RuntimeError("Failed to download the ZIP file.")
+
         # 2. Extract
-        await status_msg.edit("🗜 Extracting archive. This may take a moment...")
+        await safe_edit(status_msg, "🗜 Extracting archive. This may take a moment...")
         await extract_zip(zip_path, extract_path)
-        
+        extraction_succeeded = True
+
         # 3. Upload Media
-        await status_msg.edit("📤 Scanning and uploading media files...")
+        await safe_edit(status_msg, "📤 Scanning and uploading media files...")
         total_found, uploaded = await scan_and_upload(client, message, extract_path)
-        
+
         if total_found == 0:
-            await status_msg.edit("⚠️ Extraction complete, but no supported media files were found inside.")
+            await safe_edit(status_msg, "⚠️ Extraction complete, but no supported media files were found inside.")
         else:
-            await status_msg.edit(f"✅ **Process Completed!**\nFound: {total_found}\nSuccessfully Uploaded: {uploaded}")
-            
+            await safe_edit(status_msg, f"✅ **Process Completed!**\nFound: {total_found}\nSuccessfully Uploaded: {uploaded}")
+
     except (zipfile.BadZipFile, NotImplementedError) as e:
-        await status_msg.edit(
+        if not extraction_succeeded:
+            await database.refund_quota(user_id)
+        await safe_edit(
+            status_msg,
             f"❌ Failed to extract ZIP archive:\n`{str(e)}`\n\n"
             "💡 If this is the final `.zip` part of a split archive (`.z01`, `.z02`, `.zip`), "
             "run `/split` first (Premium feature) and send all parts together."
         )
     except Exception as e:
-        await status_msg.edit(f"❌ An error occurred during processing:\n`{str(e)}`")
+        if not extraction_succeeded:
+            await database.refund_quota(user_id)
+        await safe_edit(status_msg, f"❌ An error occurred during processing:\n`{str(e)}`")
     finally:
         # Cleanup temp files securely
         clean_up(zip_path)
