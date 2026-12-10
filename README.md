@@ -65,8 +65,11 @@ An asynchronous Telegram bot built with **Pyrogram** and **MongoDB** that downlo
 ├── utils/
 │   ├── helpers.py             # Byte formatting, cleanup, FloodWait & edit helpers
 │   └── progress.py            # Throttled Pyrogram download progress bar
+├── .dockerignore              # Docker build exclusions
 ├── .env.example               # Example environment configuration
-├── Procfile                   # Heroku worker process definition
+├── Dockerfile                 # Docker image definition (Python 3.10.13-slim)
+├── heroku.yml                 # Heroku Container Stack manifest (worker)
+├── Procfile                   # Heroku Python buildpack worker definition
 ├── requirements.txt           # Python dependencies
 └── runtime.txt                # Python runtime version (3.10.13)
 ```
@@ -112,7 +115,19 @@ cp .env.example .env
 python bot.py
 ```
 
-### 3. Deploy on Heroku
+### 3. Deploy on Heroku (Docker / Google Colab Container Deploy)
+```bash
+git clone https://github.com/LordWader1/Unzip-TG-Bot.git
+cd Unzip-TG-Bot
+heroku login -i
+heroku stack:set container -a YOUR_APP_NAME
+heroku git:remote -a YOUR_APP_NAME
+git push heroku main
+heroku ps:scale worker=1 -a YOUR_APP_NAME
+```
+*(Or push directly via `heroku container:push worker -a YOUR_APP_NAME` followed by `heroku container:release worker -a YOUR_APP_NAME`, and configure the required Config Vars in Heroku Settings.)*
+
+### 4. Deploy on Heroku (GitHub Integration / Python Buildpack)
 1. Fork or connect `LordWader1/Unzip-TG-Bot` in your [Heroku Dashboard](https://dashboard.heroku.com/).
 2. Go to **Settings → Reveal Config Vars** and set the required environment variables above.
 3. Deploy the `main` branch from the **Deploy** tab.
