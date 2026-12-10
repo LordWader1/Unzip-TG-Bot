@@ -15,5 +15,6 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements.txt
 
 COPY . .
+RUN mkdir -p downloads temp && chmod -R 777 /app
 
 CMD ["python", "bot.py"]
