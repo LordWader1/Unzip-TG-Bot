@@ -117,13 +117,13 @@ python bot.py
 
 ### 3. Deploy on Heroku (Docker / Google Colab Container Deploy)
 ```bash
-git clone https://github.com/LordWader1/Unzip-TG-Bot.git
-cd Unzip-TG-Bot
-heroku login -i
-heroku stack:set container -a YOUR_APP_NAME
-heroku git:remote -a YOUR_APP_NAME
-git push heroku main
-heroku ps:scale worker=1 -a YOUR_APP_NAME
+!git clone https://github.com/LordWader1/Unzip-TG-Bot.git
+%cd Unzip-TG-Bot
+!heroku login -i
+!heroku stack:set container -a YOUR_APP_NAME
+!heroku git:remote -a YOUR_APP_NAME
+!git push heroku main
+!heroku ps:scale worker=1 -a YOUR_APP_NAME
 ```
 *(Or push directly via `heroku container:push worker -a YOUR_APP_NAME` followed by `heroku container:release worker -a YOUR_APP_NAME`, and configure the required Config Vars in Heroku Settings.)*
 
