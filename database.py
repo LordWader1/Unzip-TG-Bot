@@ -42,8 +42,12 @@ async def get_settings() -> dict:
     defaults = get_default_settings()
     doc = await settings_col.find_one({"_id": "bot_settings"})
     if not doc:
-        await settings_col.insert_one(defaults)
-        return defaults
+        await settings_col.update_one(
+            {"_id": "bot_settings"},
+            {"$setOnInsert": defaults},
+            upsert=True,
+        )
+        return await settings_col.find_one({"_id": "bot_settings"}) or defaults
 
     # Backfill any newly introduced setting keys
     missing = {k: v for k, v in defaults.items() if k not in doc}
@@ -67,7 +71,7 @@ async def get_user(user_id: int) -> dict:
     user = await users_col.find_one({"_id": user_id})
     today = get_today_str()
     if not user:
-        user = {
+        new_user = {
             "_id": user_id,
             "registered_at": datetime.now(pytz.UTC),
             "is_premium": False,
@@ -77,8 +81,12 @@ async def get_user(user_id: int) -> dict:
             "last_zip_at": None,
             "total_zips_processed": 0,
         }
-        await users_col.insert_one(user)
-        return user
+        await users_col.update_one(
+            {"_id": user_id},
+            {"$setOnInsert": new_user},
+            upsert=True,
+        )
+        return await users_col.find_one({"_id": user_id}) or new_user
 
     updates = {}
     if user.get("last_reset") != today:
