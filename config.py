@@ -18,11 +18,22 @@ def _get_int(key: str, default: int) -> int:
     return int(val)
 
 
+def _normalize_username(val: str) -> str:
+    val = val.strip().lstrip("@")
+    return f"@{val}" if val else ""
+
+
 API_ID = _get_int("API_ID", 0)
 API_HASH = os.environ.get("API_HASH", "")
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 MONGO_URI = os.environ.get("MONGO_URI", "")
 DATABASE_NAME = os.environ.get("DATABASE_NAME", "zipextractor")
+
+# Owner & Official Channel Details
+OWNER_USERNAME = _normalize_username(os.environ.get("OWNER_USERNAME", "@Im_MrDoom"))
+CHANNEL_USERNAME = _normalize_username(os.environ.get("CHANNEL_USERNAME", "@Doom_bots"))
+OWNER_URL = f"https://t.me/{OWNER_USERNAME.lstrip('@')}"
+CHANNEL_URL = f"https://t.me/{CHANNEL_USERNAME.lstrip('@')}"
 
 # Comma-separated admin IDs
 ADMIN_IDS = [int(x.strip()) for x in os.environ.get("ADMIN_IDS", "").split(",") if x.strip().isdigit()]
@@ -36,8 +47,15 @@ TIMEZONE = os.environ.get("TIMEZONE", "Asia/Kolkata")
 
 # Force Subscribe Defaults (can be managed dynamically via Admin Panel)
 FORCE_SUB_ENABLED = _get_bool("FORCE_SUB_ENABLED", False)
-FORCE_SUB_CHANNEL = os.environ.get("FORCE_SUB_CHANNEL", "").strip() or None
-FORCE_SUB_INVITE_LINK = os.environ.get("FORCE_SUB_INVITE_LINK", "").strip() or None
+_raw_fsub_channel = os.environ.get("FORCE_SUB_CHANNEL")
+FORCE_SUB_CHANNEL = (_raw_fsub_channel.strip() if _raw_fsub_channel is not None else CHANNEL_USERNAME) or None
+_raw_fsub_link = os.environ.get("FORCE_SUB_INVITE_LINK")
+if _raw_fsub_link is not None:
+    FORCE_SUB_INVITE_LINK = _raw_fsub_link.strip() or None
+elif FORCE_SUB_CHANNEL == CHANNEL_USERNAME:
+    FORCE_SUB_INVITE_LINK = CHANNEL_URL
+else:
+    FORCE_SUB_INVITE_LINK = None
 
 # Auto-Delete Files Defaults (can be managed dynamically via Admin Panel)
 AUTO_DELETE_ENABLED = _get_bool("AUTO_DELETE_ENABLED", False)
