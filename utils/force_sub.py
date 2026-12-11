@@ -61,7 +61,8 @@ async def verify_channel_setup(client: Client, channel_input: str | int) -> tupl
         return False, f"❌ Could not access channel `{channel}`:\n`{e}`", None, None
 
     try:
-        bot_member = await client.get_chat_member(chat.id, "me")
+        me_id = client.me.id if getattr(client, "me", None) else "me"
+        bot_member = await client.get_chat_member(chat.id, me_id)
         if bot_member.status not in (ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.OWNER):
             return (
                 False,
