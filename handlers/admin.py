@@ -605,9 +605,12 @@ async def handle_admin_state_input(client: Client, message: Message):
     if not state:
         return
 
-    # Stop propagation so this input isn't treated as a normal ZIP/user message
+    await _process_admin_state(client, message, user_id, state)
+    # Stop propagation AFTER processing so group=0 handlers (e.g. handle_zip) don't run
     message.stop_propagation()
 
+
+async def _process_admin_state(client: Client, message: Message, user_id: int, state: str):
     text = (message.text or "").strip()
     if text.lower() == "/cancel":
         ADMIN_STATES.pop(user_id, None)
